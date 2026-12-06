@@ -132,17 +132,14 @@ function loadImages(d){
   box.setAttribute("data-done", "1");
   if (IMG_CACHE[row]) { box.innerHTML = IMG_CACHE[row]; return Promise.resolve(); }
   const rec = ALL.find(x => String(x.row) === row);
-  if (!rec || (!rec.incidentId && !rec.attachmentNames)) return Promise.resolve();
-  box.innerHTML = '<div class="note">جارٍ تحميل صور المرفقات...</div>';
-  return new Promise(function (res) {
-    google.script.run
-      .withSuccessHandler(function (list) {
-        const html = (list || []).map(it => '<figure><figcaption>' + esc(it.name) + '</figcaption><img src="data:' + esc(it.mime) + ';base64,' + it.base64 + '"></figure>').join("");
-        IMG_CACHE[row] = html ? '<h3>صور المرفقات</h3>' + html : "";
-        box.innerHTML = IMG_CACHE[row]; res();
-      })
-      .withFailureHandler(function () { box.innerHTML = ""; res(); })
-      .getAttachmentImages(Number(row));
+  if (!rec || (!rec.incidentId && !rec.attachmentNames && !rec.photos)) return Promise.resolve();
+  box.innerHTML = '<div class="note">جارٍ تحميل الصور...</div>';
+  const call = (fn) => new Promise(function (ok) { google.script.run.withSuccessHandler(ok).withFailureHandler(function () { ok([]); })[fn](Number(row)); });
+  return Promise.all([call("getPhotos"), call("getAttachmentImages")]).then(function (rs) {
+    const ph = (rs[0] || []).map(it => '<figure><img src="data:' + esc(it.mime) + ';base64,' + it.base64 + '"><figcaption style="text-align:center;font-weight:400">' + esc(it.caption || "") + '</figcaption></figure>').join("");
+    const at = (rs[1] || []).map(it => '<figure><figcaption>' + esc(it.name) + '</figcaption><img src="data:' + esc(it.mime) + ';base64,' + it.base64 + '"></figure>').join("");
+    IMG_CACHE[row] = (ph ? '<h3>الصور</h3>' + ph : "") + (at ? '<h3>صور المرفقات</h3>' + at : "");
+    box.innerHTML = IMG_CACHE[row];
   });
 }
 listEl.addEventListener("toggle", function (e) { if (e.target.open) loadImages(e.target); }, true);

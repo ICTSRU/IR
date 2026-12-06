@@ -20,7 +20,7 @@
 /* ▼▼▼ CONFIG ▼▼▼ */
 const APP_NAME       = 'نموذج تقرير حادثة تقنية معلومات';
 const APP_NAME_EN    = 'IT Incident Report';
-const APP_VERSION    = '4.0';
+const APP_VERSION    = '4.1';
 const ALLOWED_DOMAIN = 'sr.edu.sa';
 const FAVICON_URL    = 'https://ictsru.github.io/IR/assets/itoc-logo.png';
 
@@ -94,7 +94,8 @@ const REPORT_COLS = [
   'attachmentCount',     // عدد المرفقات
   'attachmentNames',     // أسماء المرفقات
   'formVersion',         // إصدار النموذج
-  'extraSections'        // مقاطع إضافية (JSON: [{title, content}]) — عمود يُضاف تلقائيًا
+  'extraSections',       // مقاطع إضافية (JSON: [{title, content}]) — عمود يُضاف تلقائيًا
+  'photos'               // صور التقرير مع تعليقاتها (JSON: [{id, caption}]) — عمود يُضاف تلقائيًا
 ];
 
 /* ----------------------------- Web app ------------------------------ */
@@ -153,6 +154,7 @@ function saveReport(data, files, rowNumber) {
   let timestamp = new Date();
   let attachmentCount = 0;
   let attachmentNames = '';
+  let storedPhotos = [];
 
   if (rowNumber > 0) {
     // تحديث: حافظ على الطابع الزمني الأصلي وبيانات المرفقات إن لم تُرفع ملفات جديدة
@@ -161,6 +163,7 @@ function saveReport(data, files, rowNumber) {
     attachmentCount = existing[REPORT_COLS.indexOf('attachmentCount')] || 0;
     attachmentNames = existing[REPORT_COLS.indexOf('attachmentNames')] || '';
     if (!incidentId) incidentId = existing[REPORT_COLS.indexOf('incidentId')] || '';
+    storedPhotos = parsePhotos_(existing[REPORT_COLS.indexOf('photos')]);
   }
 
   if (!incidentId) {
@@ -175,7 +178,12 @@ function saveReport(data, files, rowNumber) {
     uploadedLinks = uploaded; // [{name, url}]
   }
 
+  const photosJson = Array.isArray(data.photos)
+    ? JSON.stringify(savePhotos_(incidentId, data.photos, storedPhotos))
+    : JSON.stringify(storedPhotos);
+
   const rowObj = Object.assign({}, data, {
+    photos: photosJson,
     timestamp: timestamp,
     incidentId: incidentId,
     attachmentCount: attachmentCount,
@@ -276,6 +284,7 @@ function getReport(rowNumber) {
   obj.attachmentNames = namesRaw ? namesRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
 
   obj.extraSections = parseExtra_(obj.extraSections);
+  obj.photos = parsePhotos_(obj.photos);
 
   // روابط Drive لملفات المرفقات (مرتّبة لتطابق attachmentNames)
   obj.attachmentLinks = obj.attachmentNames.map(() => '');
@@ -384,7 +393,7 @@ function exportReportsPdf(rowNumber) {
   }
   if (!items.length) throw new Error('لا توجد تقارير للتصدير.');
   const perReport = rowNumber > 0 ? 10 : 3;
-  items.forEach(d => { d._images = getAttachmentImages_(d.incidentId, perReport, d.attachmentNames); });
+  items.forEach(d => { d._images = getAttachmentImages_(d.incidentId, perReport, d.attachmentNames); d._photos = getPhotos_(d.photos, rowNumber > 0 ? PHOTO_MAX : 6); });
   const html = buildPdfHtml_(items);
   const blob = Utilities.newBlob(html, 'text/html', 'report.html').getAs('application/pdf');
   const name = rowNumber > 0
@@ -423,6 +432,11 @@ function buildPdfHtml_(items) {
     const imgs = (d._images || []).map(im =>
       '<div style="margin:10px 0;text-align:center;"><div style="font-weight:bold;text-align:right;color:#000000;font-size:9.5pt;margin-bottom:3px;">' + pdfEsc_(im.name) + '</div>' +
       '<img src="data:' + im.mime + ';base64,' + im.base64 + '" style="max-width:520px;max-height:640px;border:1px solid #bfb2d6;"></div>').join('');
+    const photos = d._photos || [];
+    const photoBlock = photos.map(p =>
+      '<div style="margin:10px 0;text-align:center;page-break-inside:avoid;"><img src="data:' + p.mime + ';base64,' + p.base64 + '" style="max-width:520px;max-height:560px;border:1px solid #bfb2d6;">' +
+      '<div style="font-size:10pt;color:#000000;text-align:center;margin-top:4px;">' + (pdfEsc_(p.caption) || '') + '</div></div>').join('');
+    const ph = photos.length ? 1 : 0;
     const attBlock = (names.length || imgs) ? (names.length ? tbl(names.map((n, k) => row('مرفق ' + (k + 1), n)).join('')) : '') + imgs : box('');
     return '<div dir="rtl" style="' + (i < items.length - 1 ? 'page-break-after:always;' : '') + '">' +
       '<table style="width:100%;border-bottom:2px solid #501e8c;" dir="rtl"><tr>' +
@@ -441,8 +455,9 @@ function buildPdfHtml_(items) {
       sec('تقييم الأثر', '٦') + box(d.impact) +
       sec('التوصيات / الإجراءات التصحيحية', '٧') + box(d.recommendations) +
       extras.map((s, k) => sec(pdfEsc_(s.title || 'مقطع إضافي'), arNum_(8 + k)) + box(s.content)).join('') +
-      sec('الاعتماد', arNum_(8 + extras.length)) + tbl(row('أُعد بواسطة', d.preparedBy) + row('روجع / اعتمد بواسطة', d.approvedBy)) +
-      sec('المرفقات', arNum_(9 + extras.length)) + attBlock +
+      (ph ? sec('الصور', arNum_(8 + extras.length)) + photoBlock : '') +
+      sec('الاعتماد', arNum_(8 + extras.length + ph)) + tbl(row('أُعد بواسطة', d.preparedBy) + row('روجع / اعتمد بواسطة', d.approvedBy)) +
+      sec('المرفقات', arNum_(9 + extras.length + ph)) + attBlock +
       '<div style="margin-top:10px;border-top:1px solid #bfb2d6;font-size:8pt;color:#444444;text-align:right;">مستند داخلي — سري</div></div>';
   }).join('');
 
@@ -473,6 +488,56 @@ function generateIncidentId_(sh) {
   return prefix + String(max + 1).padStart(3, '0');
 }
 
+/* ------------------------- صور التقرير + التعليقات ------------------------- */
+const PHOTO_MAX = 30;
+
+function parsePhotos_(v) {
+  let arr = v;
+  if (!Array.isArray(arr)) { try { arr = JSON.parse(String(v || '[]')); } catch (e) { arr = []; } }
+  return (Array.isArray(arr) ? arr : []).filter(p => p && p.id)
+    .map(p => ({ id: String(p.id), caption: String(p.caption || '') })).slice(0, PHOTO_MAX);
+}
+
+/** photos من الصفحة: [{id?, caption, base64?, mime?}] — القديمة تُقبل فقط إن كانت ضمن صور هذا التقرير. */
+function savePhotos_(incidentId, photos, stored) {
+  const allowed = {}; (stored || []).forEach(p => { allowed[p.id] = true; });
+  const out = [];
+  let folder = null;
+  photos.slice(0, PHOTO_MAX).forEach((p, i) => {
+    p = p || {};
+    let id = '';
+    if (p.id && allowed[String(p.id)]) id = String(p.id);
+    else if (p.base64) {
+      try {
+        if (!folder) folder = getOrCreateIncidentFolder_(incidentId);
+        const blob = Utilities.newBlob(Utilities.base64Decode(p.base64), 'image/jpeg', 'photo_' + Date.now() + '_' + (i + 1) + '.jpg');
+        id = folder.createFile(blob).getId();
+      } catch (e) { console.error('savePhotos_ failed: ' + e); }
+    }
+    if (id) out.push({ id: id, caption: String(p.caption || '').slice(0, 500) });
+  });
+  return out;
+}
+
+function getPhotos_(photos, maxCount) {
+  const out = [];
+  parsePhotos_(photos).slice(0, maxCount || PHOTO_MAX).forEach(p => {
+    try {
+      const f = DriveApp.getFileById(p.id);
+      let blob = f.getSize() > 2500000 ? f.getThumbnail() : f.getBlob();
+      if (!blob) return;
+      out.push({ id: p.id, caption: p.caption, mime: blob.getContentType() || 'image/jpeg', base64: Utilities.base64Encode(blob.getBytes()) });
+    } catch (e) { console.error('getPhotos_ failed ' + p.id + ': ' + e); }
+  });
+  return out;
+}
+
+function getPhotos(rowNumber) {
+  requireSruUser_();
+  const r = getReport(Number(rowNumber));
+  return r ? getPhotos_(r.photos, PHOTO_MAX) : [];
+}
+
 function cleanExtra_(v) {
   if (!Array.isArray(v)) return [];
   return v.map(s => ({ title: String((s && s.title) || '').trim(), content: String((s && s.content) || '').trim() }))
@@ -487,8 +552,11 @@ function parseExtra_(v) {
 function ensureColumns_(sh) {
   const need = REPORT_COLS.length;
   if (sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
-  const hc = sh.getRange(1, need);
-  if (!String(hc.getValue() || '').trim()) hc.setValue('مقاطع إضافية');
+  const extraHeaders = { extraSections: 'مقاطع إضافية', photos: 'صور التقرير' };
+  Object.keys(extraHeaders).forEach(k => {
+    const hc = sh.getRange(1, REPORT_COLS.indexOf(k) + 1);
+    if (!String(hc.getValue() || '').trim()) hc.setValue(extraHeaders[k]);
+  });
   return sh;
 }
 

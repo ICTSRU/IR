@@ -42,6 +42,13 @@
   .mode-badge{font-size:12px;font-weight:700;padding:5px 12px;border-radius:12px;background:var(--purple-light);color:var(--purple-dark);white-space:nowrap;}
   .mode-badge.editing{background:#fcebd8;color:#8a4b10;}
 
+  .photo-item{display:flex;gap:12px;border:1px solid var(--border);border-radius:var(--radius);padding:10px;margin-bottom:10px;background:#fbfafd;align-items:flex-start;}
+  .photo-item img{width:130px;height:100px;object-fit:cover;border:1px solid var(--border);border-radius:3px;flex:none;cursor:pointer;background:#fff;}
+  .photo-item .pc{flex:1;min-width:0;}
+  .photo-item textarea{width:100%;min-height:70px;}
+  .photo-item .ctl{display:flex;flex-direction:column;gap:6px;}
+  .photo-item .ctl button{background:#fff;color:var(--purple);border:1px solid var(--purple);border-radius:var(--radius);padding:2px 10px;cursor:pointer;font:inherit;font-weight:700;}
+  .photo-item .ctl .rm{color:#b3261e;border-color:#b3261e;}
   .extra-item{border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:10px;background:#fbfafd;}
   .extra-item .row{display:flex;gap:8px;margin-bottom:8px;}
   .extra-item input{flex:1;}
@@ -250,6 +257,15 @@
     </div>
 
     <div class="card">
+      <h2>صور التقرير</h2>
+      <p class="page-sub" style="margin:0 0 12px;">أضِف صورًا توضيحية مع تعليق أسفل كل صورة؛ تظهر في Word وPDF والطباعة في مقطع «الصور» قبل الاعتماد.</p>
+      <div id="photoList"></div>
+      <input type="file" id="photoInput" accept="image/*" multiple style="display:none">
+      <button type="button" class="btn-secondary" id="addPhotoBtn">+ إضافة صور</button>
+      <span class="note" id="photoNote"></span>
+    </div>
+
+    <div class="card">
       <h2>المرفقات</h2>
       <div class="file-input-wrap">
         <input type="file" id="attachInput" multiple>
@@ -361,6 +377,71 @@ function setExtras(list){
   (Array.isArray(list) ? list : []).forEach(s => addExtra(s.title, s.content));
 }
 document.getElementById("addExtraBtn").addEventListener("click", function () { addExtra("", "").querySelector(".ex-title").focus(); });
+
+/* ---------- صور التقرير مع التعليقات ---------- */
+const PHOTOS = [];            // [{id?, uri, bytes, w, h, caption}]
+const PHOTO_LIMIT = 30;
+function renderPhotos(){
+  const box = document.getElementById("photoList");
+  box.innerHTML = "";
+  PHOTOS.forEach(function (p, i) {
+    const w = document.createElement("div"); w.className = "photo-item";
+    const im = document.createElement("img"); im.src = p.uri || ""; im.alt = "";
+    im.addEventListener("click", function () { if (p.uri) openLightbox(p.uri, p.caption || "", ""); });
+    const pc = document.createElement("div"); pc.className = "pc";
+    const lb = document.createElement("label"); lb.textContent = "تعليق على الصورة " + (i + 1);
+    const ta = document.createElement("textarea"); ta.value = p.caption || ""; ta.maxLength = 500; ta.placeholder = "اكتب تعليقًا يظهر أسفل الصورة";
+    ta.addEventListener("input", function () { p.caption = ta.value; });
+    pc.appendChild(lb); pc.appendChild(ta);
+    const ctl = document.createElement("div"); ctl.className = "ctl";
+    [["▲", -1], ["▼", 1]].forEach(function (d) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = d[0];
+      b.disabled = (i + d[1] < 0 || i + d[1] >= PHOTOS.length);
+      b.addEventListener("click", function () { const t = PHOTOS[i]; PHOTOS[i] = PHOTOS[i + d[1]]; PHOTOS[i + d[1]] = t; renderPhotos(); });
+      ctl.appendChild(b);
+    });
+    const rm = document.createElement("button"); rm.type = "button"; rm.className = "rm"; rm.textContent = "حذف";
+    rm.addEventListener("click", function () { PHOTOS.splice(i, 1); renderPhotos(); });
+    ctl.appendChild(rm);
+    w.appendChild(im); w.appendChild(pc); w.appendChild(ctl);
+    box.appendChild(w);
+  });
+  document.getElementById("photoNote").textContent = PHOTOS.length ? (PHOTOS.length + " / " + PHOTO_LIMIT) : "";
+}
+async function addPhotoFiles(files){
+  const note = document.getElementById("photoNote");
+  const list = Array.from(files || []).filter(f => /^image\//.test(f.type));
+  for (let k = 0; k < list.length; k++){
+    if (PHOTOS.length >= PHOTO_LIMIT){ note.textContent = "الحد الأقصى " + PHOTO_LIMIT + " صورة"; break; }
+    note.textContent = "جارٍ تجهيز الصورة " + (k + 1) + "/" + list.length + "…";
+    try { const d = await downscaleToJpeg(await fileToDataUri(list[k]), 1100); d.caption = ""; PHOTOS.push(d); } catch (e) {}
+    renderPhotos();
+  }
+}
+function setPhotos(items){
+  PHOTOS.length = 0;
+  (items || []).forEach(function (p) { PHOTOS.push(p); });
+  renderPhotos();
+}
+let photoLoadToken = 0;
+function loadPhotos(row){
+  const my = ++photoLoadToken;
+  if (!row) return;
+  document.getElementById("photoNote").textContent = "جارٍ تحميل الصور…";
+  google.script.run
+    .withSuccessHandler(async function (list) {
+      if (my !== photoLoadToken) return;
+      const out = [];
+      for (const it of (list || [])) {
+        try { const d = await downscaleToJpeg("data:" + it.mime + ";base64," + it.base64, 1100); d.id = it.id; d.caption = it.caption || ""; out.push(d); } catch (e) {}
+      }
+      if (my === photoLoadToken) setPhotos(out);
+    })
+    .withFailureHandler(function () { document.getElementById("photoNote").textContent = ""; })
+    .getPhotos(row);
+}
+document.getElementById("addPhotoBtn").addEventListener("click", function () { document.getElementById("photoInput").value = ""; document.getElementById("photoInput").click(); });
+document.getElementById("photoInput").addEventListener("change", function (e) { addPhotoFiles(e.target.files); });
 
 function isArabicText(text){
   return /[ء-ي]/.test(String(text || ""));
@@ -519,6 +600,18 @@ async function buildDocx(data){
   extras.forEach(function (s, i) {
     extraBlocks.push(sectionHeading(s.title || "مقطع إضافي", arNum(8 + i)), spacer(60), bodyBox(s.content), spacer(220));
   });
+  const photos = data.photos || [];
+  const ph = photos.length ? 1 : 0;
+  const photoBlocks = [];
+  if (ph) {
+    photoBlocks.push(sectionHeading("الصور", arNum(8 + extras.length)), spacer(60));
+    photos.forEach(function (p) {
+      const sc = Math.min(1, 520 / p.w, 560 / p.h);
+      photoBlocks.push(new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, spacing: { before: 120, after: 60 }, children: [ new ImageRun({ data: p.bytes, transformation: { width: Math.round(p.w * sc), height: Math.round(p.h * sc) } }) ] }));
+      photoBlocks.push(new Paragraph({ bidirectional: isArabicText(p.caption), alignment: AlignmentType.CENTER, spacing: { after: 160 }, children: [ new TextRun({ text: p.caption || "", size: 20, color: "000000", font: FONT, rightToLeft: isArabicText(p.caption) }) ] }));
+    });
+    photoBlocks.push(spacer(120));
+  }
   const imgs = data.images || [];
   const attachmentBlocks = [];
   if (data.attachmentNames && data.attachmentNames.length) {
@@ -602,12 +695,13 @@ async function buildDocx(data){
         sectionHeading("تقييم الأثر", "٦"), spacer(60), bodyBox(data.impact), spacer(220),
         sectionHeading("التوصيات / الإجراءات التصحيحية", "٧"), spacer(60), bodyBox(data.recommendations), spacer(220),
         ...extraBlocks,
-        sectionHeading("الاعتماد", arNum(8 + extras.length)), spacer(60),
+        ...photoBlocks,
+        sectionHeading("الاعتماد", arNum(8 + extras.length + ph)), spacer(60),
         new Table({ visuallyRightToLeft: true, width: { size: 9900, type: WidthType.DXA }, rows: [
           fieldRow("أُعد بواسطة", data.preparedBy), fieldRow("روجع / اعتمد بواسطة", data.approvedBy)
         ] }),
         spacer(220),
-        sectionHeading("المرفقات", arNum(9 + extras.length)), spacer(60),
+        sectionHeading("المرفقات", arNum(9 + extras.length + ph)), spacer(60),
         ...attachmentBlocks,
       ]
     }]
@@ -646,6 +740,7 @@ function collectFormData(){
     preparedBy: val("preparedBy"),
     approvedBy: val("approvedBy"),
     extraSections: getExtras(),
+    photos: PHOTOS.slice(),
     attachmentNames: currentAttachmentNames()
   };
 }
@@ -668,6 +763,7 @@ function clearForm(){
   setVal("incidentId", "");
   document.getElementById("status").textContent = "";
   setExtras([]);
+  photoLoadToken++; setPhotos([]);
   renderExistingAttachments([], []);
   galleryEl.innerHTML = "";
   clearPendingFiles();
@@ -815,6 +911,7 @@ reportSelect.addEventListener("change", function () {
       fillForm(data);
       setMode(row);
       loadPreviews(row);
+      loadPhotos(row);
       historyStatus.textContent = "تم تحميل التقرير " + (data.incidentId || "رقم الصف " + row);
     })
     .withFailureHandler(function (e) {
@@ -860,10 +957,13 @@ document.getElementById("saveBtn").addEventListener("click", async function () {
     return;
   }
 
+  data.photos = PHOTOS.map(function (p) { return p.id ? { id: p.id, caption: p.caption || "" } : { caption: p.caption || "", base64: String(p.uri).split(",")[1] }; });
+
   google.script.run
     .withSuccessHandler(function (result) {
       btn.disabled = false;
       setVal("incidentId", result.id);
+      loadPhotos(result.row);
       status.className = "status ok";
       status.textContent = (currentRow ? "تم تحديث التقرير رقم " : "تم الحفظ في النظام برقم ") + result.id + ".";
       setMode(result.row);
@@ -932,7 +1032,10 @@ function buildPrintHtml(d){
   const names = (d.attachmentNames && d.attachmentNames.length) ? '<table>' + d.attachmentNames.map((n, i) => row("مرفق " + (i + 1), n)).join("") + '</table>' : "";
   const imgs = (d.images || []).map(im => '<figure><figcaption>' + escHtml(im.name) + '</figcaption><img src="' + im.uri + '"></figure>').join("");
   const att = (names || imgs) ? names + imgs : box("");
+  const phs = d.photos || [];
+  const phn = phs.length ? 1 : 0;
   const exs = d.extraSections || [];
+  const phHtml = phs.length ? sec("الصور", arNum(8 + exs.length)) + phs.map(p => '<figure><img src="' + p.uri + '"><figcaption style="text-align:center;font-weight:400">' + escHtml(p.caption || "") + '</figcaption></figure>').join("") : "";
   const exHtml = exs.map((s, i) => sec(escHtml(s.title || "مقطع إضافي"), arNum(8 + i)) + box(s.content)).join("");
   return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير حادثة</title><style>' +
   '@page{size:A4;margin:14mm 14mm 16mm}*{box-sizing:border-box}body{margin:0;font-family:Cairo,Tahoma,Arial,sans-serif;color:#000;font-size:11pt;direction:rtl;text-align:right;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
@@ -952,8 +1055,8 @@ function buildPrintHtml(d){
   sec("بيانات مقدّم البلاغ", "٢") + '<table>' + row("مقدّم البلاغ", d.reporterName) + row("المسمى الوظيفي", d.reporterTitle) + row("وسيلة التواصل", d.reporterContact) + row("تاريخ التقرير", d.reportDate) + '</table>' +
   sec("وصف الحادثة", "٣") + box(d.description) + sec("الإجراءات الفورية المتخذة", "٤") + box(d.actionsTaken) + sec("السبب الجذري", "٥") + box(d.rootCause) +
   sec("تقييم الأثر", "٦") + box(d.impact) + sec("التوصيات / الإجراءات التصحيحية", "٧") + box(d.recommendations) +
-  exHtml + sec("الاعتماد", arNum(8 + exs.length)) + '<table>' + row("أُعد بواسطة", d.preparedBy) + row("روجع / اعتمد بواسطة", d.approvedBy) + '</table>' +
-  sec("المرفقات", arNum(9 + exs.length)) + att +
+  exHtml + phHtml + sec("الاعتماد", arNum(8 + exs.length + phn)) + '<table>' + row("أُعد بواسطة", d.preparedBy) + row("روجع / اعتمد بواسطة", d.approvedBy) + '</table>' +
+  sec("المرفقات", arNum(9 + exs.length + phn)) + att +
   '<div class="foot">مستند داخلي — سري</div></body></html>';
 }
 
