@@ -20,7 +20,7 @@
 /* ▼▼▼ CONFIG ▼▼▼ */
 const APP_NAME       = 'نموذج تقرير حادثة تقنية معلومات';
 const APP_NAME_EN    = 'IT Incident Report';
-const APP_VERSION    = '4.1';
+const APP_VERSION    = '4.2';
 const ALLOWED_DOMAIN = 'sr.edu.sa';
 const FAVICON_URL    = 'https://ictsru.github.io/IR/assets/itoc-logo.png';
 
@@ -416,7 +416,7 @@ function buildPdfHtml_(items) {
   const LOGO = getLogos_();
   const TH = 'width:28%;background:#f0ebf8;color:#000000;border:1px solid #bfb2d6;padding:5px 9px;text-align:right;font-weight:bold;';
   const TD = 'border:1px solid #bfb2d6;padding:5px 9px;text-align:right;color:#000000;';
-  const H2 = 'color:#000000;font-weight:bold;font-size:13pt;border-bottom:2px solid #000000;padding:2px 0 3px;margin:14px 0 6px;text-align:right;';
+  const H2 = 'color:#000000;font-weight:bold;font-size:13.5pt;border-right:6px solid #501e8c;border-bottom:1px solid #501e8c;padding:4px 10px 4px 0;margin:16px 0 7px;text-align:right;';
   const BOX = 'border:1px solid #bfb2d6;padding:8px 10px;text-align:right;line-height:1.7;color:#000000;';
   const row = (l, v) => '<tr><td style="' + TH + '">' + l + '</td><td style="' + TD + '">' + (pdfEsc_(v) || '—') + '</td></tr>';
   const tbl = rows => '<table style="width:100%;border-collapse:collapse;" dir="rtl">' + rows + '</table>';
