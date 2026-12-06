@@ -292,7 +292,7 @@
           <input type="text" id="preparedBy">
         </div>
         <div class="field">
-          <label>روجع / اعتمد بواسطة</label>
+          <label>روجع بواسطة</label>
           <input type="text" id="approvedBy">
         </div>
       </div>
@@ -723,7 +723,7 @@ async function buildDocx(data){
         ...photoBlocks,
         sectionHeading("الاعتماد", arNum(8 + extras.length + ph)), spacer(60),
         new Table({ visuallyRightToLeft: true, width: { size: 9900, type: WidthType.DXA }, rows: [
-          fieldRow("أُعد بواسطة", data.preparedBy), fieldRow("روجع / اعتمد بواسطة", data.approvedBy)
+          fieldRow("أُعد بواسطة", data.preparedBy), fieldRow("روجع بواسطة", data.approvedBy)
         ] }),
         spacer(220),
         sectionHeading("المرفقات", arNum(9 + extras.length + ph)), spacer(60),
@@ -1080,7 +1080,7 @@ function buildPrintHtml(d){
   sec("بيانات مقدّم البلاغ", "٢") + '<table>' + row("مقدّم البلاغ", d.reporterName) + row("المسمى الوظيفي", d.reporterTitle) + row("وسيلة التواصل", d.reporterContact) + row("تاريخ التقرير", d.reportDate) + '</table>' +
   sec("وصف الحادثة", "٣") + box(d.description) + sec("الإجراءات الفورية المتخذة", "٤") + box(d.actionsTaken) + sec("السبب الجذري", "٥") + box(d.rootCause) +
   sec("تقييم الأثر", "٦") + box(d.impact) + sec("التوصيات / الإجراءات التصحيحية", "٧") + box(d.recommendations) +
-  exHtml + phHtml + sec("الاعتماد", arNum(8 + exs.length + phn)) + '<table>' + row("أُعد بواسطة", d.preparedBy) + row("روجع / اعتمد بواسطة", d.approvedBy) + '</table>' +
+  exHtml + phHtml + sec("الاعتماد", arNum(8 + exs.length + phn)) + '<table>' + row("أُعد بواسطة", d.preparedBy) + row("روجع بواسطة", d.approvedBy) + '</table>' +
   sec("المرفقات", arNum(9 + exs.length + phn)) + att +
   '<div class="foot">مستند داخلي — سري</div></body></html>';
 }
@@ -1359,7 +1359,7 @@ document.getElementById("pdfBtn").addEventListener("click", async function () {
     return false;
   }
 
-  var LABELS = {title:"عنوان الحادثة",incidentId:"رقم الحادثة",department:"الإدارة / القسم",incidentDate:"تاريخ الحادثة",incidentTime:"وقت الحادثة",location:"الموقع",category:"التصنيف",severity:"الخطورة",reporterName:"مقدّم البلاغ",reporterTitle:"المسمى الوظيفي",reporterContact:"وسيلة التواصل",reportDate:"تاريخ التقرير",description:"وصف الحادثة",actionsTaken:"الإجراءات الفورية",rootCause:"السبب الجذري",impact:"تقييم الأثر",recommendations:"التوصيات",preparedBy:"أُعد بواسطة",approvedBy:"المراجعة/الاعتماد"};
+  var LABELS = {title:"عنوان الحادثة",incidentId:"رقم الحادثة",department:"الإدارة / القسم",incidentDate:"تاريخ الحادثة",incidentTime:"وقت الحادثة",location:"الموقع",category:"التصنيف",severity:"الخطورة",reporterName:"مقدّم البلاغ",reporterTitle:"المسمى الوظيفي",reporterContact:"وسيلة التواصل",reportDate:"تاريخ التقرير",description:"وصف الحادثة",actionsTaken:"الإجراءات الفورية",rootCause:"السبب الجذري",impact:"تقييم الأثر",recommendations:"التوصيات",preparedBy:"أُعد بواسطة",approvedBy:"روجع بواسطة"};
 
   async function importDocx(file){
     var status = document.getElementById("status");

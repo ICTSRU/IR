@@ -20,7 +20,7 @@
 /* ▼▼▼ CONFIG ▼▼▼ */
 const APP_NAME       = 'نموذج تقرير حادثة تقنية معلومات';
 const APP_NAME_EN    = 'IT Incident Report';
-const APP_VERSION    = '4.4';
+const APP_VERSION    = '4.5';
 const ALLOWED_DOMAIN = 'sr.edu.sa';
 const FAVICON_URL    = 'https://ictsru.github.io/IR/assets/itoc-logo.png';
 
@@ -90,7 +90,7 @@ const REPORT_COLS = [
   'impact',              // تقييم الأثر
   'recommendations',     // التوصيات / الإجراءات التصحيحية
   'preparedBy',          // أُعد بواسطة
-  'approvedBy',          // روجع / اعتمد بواسطة
+  'approvedBy',          // روجع بواسطة
   'attachmentCount',     // عدد المرفقات
   'attachmentNames',     // أسماء المرفقات
   'formVersion',         // إصدار النموذج
@@ -514,7 +514,7 @@ function buildPdfHtml_(items) {
       sec('التوصيات / الإجراءات التصحيحية', '٧') + box(d.recommendations) +
       extras.map((s, k) => sec(pdfEsc_(s.title || 'مقطع إضافي'), arNum_(8 + k)) + box(s.content)).join('') +
       (ph ? sec('الصور', arNum_(8 + extras.length)) + photoBlock : '') +
-      sec('الاعتماد', arNum_(8 + extras.length + ph)) + tbl(row('أُعد بواسطة', d.preparedBy) + row('روجع / اعتمد بواسطة', d.approvedBy)) +
+      sec('الاعتماد', arNum_(8 + extras.length + ph)) + tbl(row('أُعد بواسطة', d.preparedBy) + row('روجع بواسطة', d.approvedBy)) +
       sec('المرفقات', arNum_(9 + extras.length + ph)) + attBlock +
       '<div style="margin-top:10px;border-top:1px solid #bfb2d6;font-size:8pt;color:#444444;text-align:right;">مستند داخلي — سري</div></div>';
   }).join('');
