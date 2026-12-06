@@ -20,7 +20,7 @@
 /* ▼▼▼ CONFIG ▼▼▼ */
 const APP_NAME       = 'نموذج تقرير حادثة تقنية معلومات';
 const APP_NAME_EN    = 'IT Incident Report';
-const APP_VERSION    = '4.3';
+const APP_VERSION    = '4.4';
 const ALLOWED_DOMAIN = 'sr.edu.sa';
 const FAVICON_URL    = 'https://ictsru.github.io/IR/assets/itoc-logo.png';
 
@@ -385,6 +385,11 @@ function getLogos_() {
 /** يعيد PDF (base64) لتقرير واحد (rowNumber) أو لكل التقارير (rowNumber = 0). */
 function exportReportsPdf(rowNumber) {
   requireSruUser_();
+  const o = buildReportPdf_(rowNumber);
+  return { name: o.name, base64: Utilities.base64Encode(o.blob.getBytes()) };
+}
+
+function buildReportPdf_(rowNumber) {
   rowNumber = Number(rowNumber) || 0;
   let items;
   if (rowNumber > 0) {
@@ -401,7 +406,58 @@ function exportReportsPdf(rowNumber) {
   const name = rowNumber > 0
     ? 'تقرير_حادثة_' + (items[0].incidentId || ('صف' + rowNumber)) + '.pdf'
     : 'سجل_تقارير_الحوادث.pdf';
-  return { name: name, base64: Utilities.base64Encode(blob.getBytes()) };
+  blob.setName(name);
+  return { name: name, blob: blob };
+}
+
+/* --------------------------- إرسال التقرير بالبريد --------------------------- */
+const EMAIL_ALLOWED_DOMAINS = ['sr.edu.sa'];   // اتركها [] للسماح بأي نطاق
+const EMAIL_MAX_RECIPIENTS  = 10;
+
+function parseRecipients_(s) {
+  const list = String(s || '').split(/[,;\s\n،؛]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+  const seen = {}; const out = [];
+  list.forEach(e => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error('بريد غير صالح: ' + e);
+    if (EMAIL_ALLOWED_DOMAINS.length && EMAIL_ALLOWED_DOMAINS.indexOf(e.split('@')[1]) === -1)
+      throw new Error('الإرسال مسموح فقط إلى نطاقات: ' + EMAIL_ALLOWED_DOMAINS.join(', ') + ' — ' + e);
+    if (!seen[e]) { seen[e] = 1; out.push(e); }
+  });
+  return out;
+}
+
+/** opts: {row, to, cc, subject, message, includePdf, word:{name, base64}} */
+function emailReport(opts) {
+  const me = requireSruUser_();
+  opts = opts || {};
+  const to = parseRecipients_(opts.to), cc = parseRecipients_(opts.cc);
+  if (!to.length) throw new Error('أدخل بريد مستلم واحدًا على الأقل');
+  if (to.length + cc.length > EMAIL_MAX_RECIPIENTS) throw new Error('الحد الأقصى ' + EMAIL_MAX_RECIPIENTS + ' مستلمين');
+  const row = Number(opts.row) || 0;
+  const attachments = [];
+  let r = null;
+  if (row > 0) { r = getReport(row); if (!r) throw new Error('التقرير غير موجود'); }
+  if (opts.includePdf) {
+    if (!row) throw new Error('احفظ التقرير أولًا لإرفاق PDF');
+    attachments.push(buildReportPdf_(row).blob);
+  }
+  if (opts.word && opts.word.base64) {
+    const nm = String(opts.word.name || 'تقرير_حادثة.docx').replace(/[\\/:*?"<>|]+/g, '_');
+    attachments.push(Utilities.newBlob(Utilities.base64Decode(opts.word.base64), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', nm));
+  }
+  if (!attachments.length) throw new Error('اختر مرفقًا واحدًا على الأقل (PDF أو Word)');
+  const subject = String(opts.subject || '').trim().slice(0, 200) || ('تقرير حادثة تقنية معلومات' + (r ? ' — ' + (r.incidentId || '') : ''));
+  const msg = String(opts.message || '').trim().slice(0, 3000);
+  const esc = pdfEsc_;
+  const html = '<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:14px;line-height:1.9;color:#241436;text-align:right;">' +
+    (msg ? '<p>' + esc(msg).replace(/\n/g, '<br>') + '</p>' : '<p>السلام عليكم ورحمة الله وبركاته،<br>مرفق تقرير الحادثة التقنية للاطلاع.</p>') +
+    (r ? '<table dir="rtl" style="border-collapse:collapse;margin:8px 0;"><tr><td style="padding:3px 10px;background:#f0ebf8;font-weight:bold;">رقم الحادثة</td><td style="padding:3px 10px;">' + esc(r.incidentId) + '</td></tr>' +
+         '<tr><td style="padding:3px 10px;background:#f0ebf8;font-weight:bold;">العنوان</td><td style="padding:3px 10px;">' + esc(r.title) + '</td></tr>' +
+         '<tr><td style="padding:3px 10px;background:#f0ebf8;font-weight:bold;">الخطورة</td><td style="padding:3px 10px;">' + esc(r.severity) + '</td></tr></table>' : '') +
+    '<p style="color:#6b5a80;font-size:12px;">أُرسل من منصة تقارير الحوادث — الإدارة التنفيذية للاتصالات وتقنية المعلومات، جامعة سليمان الراجحي. مستند داخلي — سري.</p></div>';
+  MailApp.sendEmail({ to: to.join(','), cc: cc.join(','), subject: subject, htmlBody: html, body: msg || 'مرفق تقرير الحادثة.', attachments: attachments, replyTo: me, name: 'ICTD — تقارير الحوادث' });
+  logAccess_(me, 'email-sent:' + (r ? r.incidentId : 'unsaved') + ':' + to.length + ' to');
+  return { ok: true, sent: to.length + cc.length };
 }
 
 function arNum_(n) {

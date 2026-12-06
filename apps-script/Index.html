@@ -59,6 +59,15 @@
   .gallery img{width:100%;height:110px;object-fit:cover;border-radius:2px;display:block;}
   .gallery figcaption{font-size:11.5px;color:var(--muted);margin-top:4px;word-break:break-all;direction:ltr;}
   .gallery .note{grid-column:1/-1;color:var(--muted);font-size:12.5px;}
+  #mailModal{display:none;position:fixed;inset:0;background:rgba(20,10,35,.6);z-index:9998;align-items:center;justify-content:center;padding:16px;}
+  #mailModal.on{display:flex;}
+  #mailModal .dlg{background:#fff;border-radius:6px;max-width:560px;width:100%;max-height:92vh;overflow:auto;padding:20px;border-top:5px solid var(--purple);}
+  #mailModal h3{margin:0 0 12px;color:#000;}
+  #mailModal label{display:block;font-weight:700;font-size:13px;margin:10px 0 3px;}
+  #mailModal input[type=text],#mailModal textarea{width:100%;}
+  #mailModal .chk{display:flex;gap:8px;align-items:center;font-weight:600;margin:6px 0;}
+  #mailModal .chk input{width:auto;}
+  #mailModal .btns{display:flex;gap:8px;margin-top:14px;}
   #lightbox{display:none;position:fixed;inset:0;background:rgba(20,10,35,.88);z-index:9999;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:20px;cursor:zoom-out;}
   #lightbox.on{display:flex;}
   #lightbox img{max-width:94vw;max-height:80vh;background:#fff;border-radius:3px;}
@@ -296,11 +305,24 @@
       <button type="button" class="btn-accent" id="saveBtn">حفظ في النظام</button>
       <button type="submit" class="btn-primary" id="generateBtn">إنشاء مستند Word</button>
       <button type="button" class="btn-accent" id="pdfBtn">إنشاء PDF</button>
+      <button type="button" class="btn-accent" id="emailBtn">إرسال بالبريد</button>
       <button type="button" class="btn-accent" id="pdfSrvBtn" disabled title="يتطلب تقريرًا محفوظًا">PDF من الخادم</button>
     </div>
     <div class="status" id="status"></div>
   </form>
 </div></main>
+<div id="mailModal"><div class="dlg">
+  <h3>إرسال التقرير بالبريد الإلكتروني</h3>
+  <label for="mTo">إلى (أكثر من بريد مفصول بفاصلة)</label><input type="text" id="mTo" dir="ltr" placeholder="name@sr.edu.sa">
+  <label for="mCc">نسخة (CC) — اختياري</label><input type="text" id="mCc" dir="ltr">
+  <label for="mSubj">الموضوع</label><input type="text" id="mSubj">
+  <label for="mMsg">نص الرسالة</label><textarea id="mMsg" rows="4"></textarea>
+  <label>المرفقات</label>
+  <div class="chk"><input type="checkbox" id="mPdf" checked><span>PDF (يتطلب تقريرًا محفوظًا)</span></div>
+  <div class="chk"><input type="checkbox" id="mWord"><span>Word (.docx) — من البيانات الحالية في النموذج</span></div>
+  <div class="status" id="mStatus"></div>
+  <div class="btns"><button type="button" class="btn-primary" id="mSend">إرسال</button><button type="button" class="btn-secondary" id="mCancel">إلغاء</button></div>
+</div></div>
 <div id="lightbox"><img alt=""><div class="cap"></div><a target="_blank" rel="noopener" style="display:none">فتح في Drive</a></div>
 
 <footer><div class="container">
@@ -1062,6 +1084,42 @@ function buildPrintHtml(d){
   sec("المرفقات", arNum(9 + exs.length + phn)) + att +
   '<div class="foot">مستند داخلي — سري</div></body></html>';
 }
+
+/* ---------- إرسال بالبريد ---------- */
+(function(){
+  const modal = document.getElementById("mailModal"), st = document.getElementById("mStatus");
+  const pdfChk = document.getElementById("mPdf");
+  document.getElementById("emailBtn").addEventListener("click", function () {
+    const d = collectFormData();
+    document.getElementById("mSubj").value = "تقرير حادثة تقنية معلومات" + (d.incidentId ? " — " + d.incidentId : "") + (d.title ? " — " + d.title : "");
+    pdfChk.disabled = !currentRow; pdfChk.checked = !!currentRow;
+    document.getElementById("mWord").checked = !currentRow;
+    st.className = "status"; st.textContent = currentRow ? "" : "التقرير غير محفوظ: سيُرسل Word فقط. احفظه أولًا لإرفاق PDF.";
+    modal.classList.add("on");
+  });
+  document.getElementById("mCancel").addEventListener("click", function () { modal.classList.remove("on"); });
+  function blobToB64(b){ return new Promise(function (res, rej) { const r = new FileReader(); r.onload = function () { res(String(r.result).split(",").pop()); }; r.onerror = rej; r.readAsDataURL(b); }); }
+  document.getElementById("mSend").addEventListener("click", async function () {
+    const btn = this, to = document.getElementById("mTo").value.trim();
+    if (!to) { st.className = "status err"; st.textContent = "أدخل بريد المستلم."; return; }
+    const wantWord = document.getElementById("mWord").checked, wantPdf = pdfChk.checked && !pdfChk.disabled;
+    if (!wantWord && !wantPdf) { st.className = "status err"; st.textContent = "اختر مرفقًا واحدًا على الأقل."; return; }
+    btn.disabled = true; st.className = "status info"; st.textContent = "جارٍ تجهيز المرفقات والإرسال…";
+    try {
+      const opts = { row: currentRow, to: to, cc: document.getElementById("mCc").value, subject: document.getElementById("mSubj").value, message: document.getElementById("mMsg").value, includePdf: wantPdf };
+      if (wantWord) {
+        if (typeof docx === "undefined") throw new Error("تعذّر تحميل محرك Word");
+        const data = collectFormData(); data.images = await gatherAttachmentImages();
+        const b = await buildDocx(data);
+        opts.word = { name: "تقرير_حادثة_" + ((data.incidentId || data.title || "بدون_عنوان").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 50)) + ".docx", base64: await blobToB64(b) };
+      }
+      google.script.run
+        .withSuccessHandler(function (r) { btn.disabled = false; st.className = "status ok"; st.textContent = "تم الإرسال إلى " + r.sent + " مستلم."; })
+        .withFailureHandler(function (e) { btn.disabled = false; st.className = "status err"; st.textContent = "تعذّر الإرسال: " + e.message; })
+        .emailReport(opts);
+    } catch (e) { btn.disabled = false; st.className = "status err"; st.textContent = "تعذّر الإرسال: " + e.message; }
+  });
+})();
 
 document.getElementById("pdfSrvBtn").addEventListener("click", function () {
   const btn = this, old = btn.textContent, status = document.getElementById("status");
