@@ -6,6 +6,7 @@
 <meta name="version" content="<?= version ?>">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="https://unpkg.com/docx@7.1.0/build/index.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
   :root{
     --purple:#501e8c; --purple-dark:#3a1464; --purple-light:#f0ebf8;
@@ -274,6 +275,8 @@
 
     <div class="actions">
       <button type="button" class="btn-secondary" id="resetBtn">مسح النموذج</button>
+      <button type="button" class="btn-secondary" id="importDocxBtn" title="تعبئة الحقول من ملف Word (.docx)">تعبئة من ملف Word</button>
+      <input type="file" id="importDocxInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none">
       <button type="button" class="btn-accent" id="saveBtn">حفظ في النظام</button>
       <button type="submit" class="btn-primary" id="generateBtn">إنشاء مستند Word</button>
       <button type="button" class="btn-accent" id="pdfBtn">إنشاء PDF</button>
@@ -995,6 +998,244 @@ document.getElementById("pdfBtn").addEventListener("click", async function () {
   status.className = "status info";
   status.textContent = "في نافذة الطباعة اختر «حفظ كـ PDF» (Save as PDF).";
 });
+</script>
+<script>
+/* ===== تعبئة التقرير من ملف Word (v4.0) ===== */
+(function(){
+  var AR_DIG = "٠١٢٣٤٥٦٧٨٩";
+  function latin(s){ return String(s||"").replace(/[٠-٩]/g, function(d){ return AR_DIG.indexOf(d); }); }
+  function norm(s){
+    return latin(s).replace(/[ً-ٰٟـ‎‏‪-‮]/g,"")
+      .replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").replace(/ؤ/g,"و").replace(/ئ/g,"ي")
+      .replace(/[:：\/\\\-–—_()\[\]\.،,؛;*]/g," ").replace(/\s+/g," ").trim().toLowerCase();
+  }
+  var FIELDS = [
+    ["title", ["عنوان الحادثه","عنوان التقرير","عنوان البلاغ","الحادثه","عنوان","title"]],
+    ["incidentId", ["رقم الحادثه","رقم البلاغ","incident id","incident no"]],
+    ["severity", ["مستوي الخطوره","درجه الخطوره","الخطوره","severity"]],
+    ["department", ["الاداره القسم","الاداره","القسم","department"]],
+    ["incidentDate", ["تاريخ الحادثه","تاريخ وقوع","incident date"]],
+    ["incidentTime", ["وقت الحادثه","وقت وقوع","incident time"]],
+    ["location", ["الموقع النظام المتاثر","الموقع","النظام المتاثر","location"]],
+    ["category", ["التصنيف","نوع الحادثه","category"]],
+    ["reporterName", ["مقدم البلاغ","اسم مقدم البلاغ","اسم المبلغ","المبلغ","reporter"]],
+    ["reporterTitle", ["المسمي الوظيفي","job title"]],
+    ["reporterContact", ["وسيله التواصل","التواصل","رقم الجوال","contact"]],
+    ["reportDate", ["تاريخ التقرير","report date","تاريخ انشاء التقرير"]],
+    ["preparedBy", ["اعد بواسطه","اعداد","prepared by"]],
+    ["approvedBy", ["روجع اعتمد بواسطه","روجع بواسطه","اعتمد بواسطه","approved by"]]
+  ];
+  var SECTIONS = [
+    ["description", ["وصف الحادثه","وصف الحاده","وصف","description"]],
+    ["actionsTaken", ["الاجراءات الفوريه","الاجراءات المتخذه","اجراءات فوريه","actions taken"]],
+    ["rootCause", ["السبب الجذري","سبب الحادثه","root cause"]],
+    ["impact", ["تقييم الاثر","الاثر","impact"]],
+    ["recommendations", ["التوصيات","الاجراءات التصحيحيه","recommendations"]],
+    ["@approval", ["الاعتماد","approval"]],
+    ["@attach", ["المرفقات","attachments"]]
+  ];
+  function stripNum(t){ return String(t).replace(/^\s*[\d٠-٩]+\s*[\.\-–—)\]:]*\s*/,""); }
+  function matchIn(list, key){
+    var k = norm(stripNum(key));
+    if (!k) return null;
+    for (var i2=0;i2<list.length;i2++) for (var j2=0;j2<list[i2][1].length;j2++){
+      if (k === list[i2][1][j2]) return list[i2][0];
+    }
+    if (k.length<=50) for (var i=0;i<list.length;i++) for (var j=0;j<list[i][1].length;j++){
+      var a = list[i][1][j];
+      if (a.length>=6 && k.indexOf(a+" ")===0) return list[i][0];
+    }
+    return null;
+  }
+  function splitLabel(text){
+    var m = text.match(/^([^:：]{2,45})[:：]\s*(.*)$/);
+    return m ? [m[1].trim(), m[2].trim()] : null;
+  }
+
+  /* --- قراءة document.xml إلى قائمة عناصر مرتبة --- */
+  var W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  function kids(n, name){ var o=[]; for (var c=n.firstChild;c;c=c.nextSibling) if (c.nodeType===1 && c.localName===name) o.push(c); return o; }
+  function pText(p){
+    var s="";
+    (function walk(n){ for (var c=n.firstChild;c;c=c.nextSibling){
+      if (c.nodeType!==1) continue;
+      if (c.localName==="t") s+=c.textContent;
+      else if (c.localName==="tab") s+=" ";
+      else if (c.localName==="br") s+="\n";
+      else if (c.localName!=="pPr" && c.localName!=="rPr") walk(c);
+    }})(p);
+    return s;
+  }
+  function pBold(p){
+    var runs = p.getElementsByTagNameNS(W,"r"), tot=0, b=0;
+    for (var i=0;i<runs.length;i++){
+      if (!pText(runs[i]).trim()) continue; tot++;
+      var rp = kids(runs[i],"rPr")[0];
+      if (rp && kids(rp,"b").length && (kids(rp,"b")[0].getAttributeNS(W,"val")||"1")!=="0") b++;
+    }
+    var st = kids(p,"pPr")[0]; var ps = st && kids(st,"pStyle")[0];
+    var heading = ps && /head|عنوان|title/i.test(ps.getAttributeNS(W,"val")||"");
+    return heading || (tot>0 && b===tot);
+  }
+  function cellText(tc){
+    var parts=[]; kids(tc,"p").forEach(function(p){ parts.push(pText(p)); });
+    return parts.join("\n").trim();
+  }
+  function flatten(body){
+    var out=[];
+    (function walk(node){
+      for (var c=node.firstChild;c;c=c.nextSibling){
+        if (c.nodeType!==1) continue;
+        if (c.localName==="p"){ var t=pText(c).trim(); if (t) out.push({t:t,bold:pBold(c)}); }
+        else if (c.localName==="tbl"){
+          kids(c,"tr").forEach(function(tr){
+            var tcs = kids(tr,"tc");
+            var nested = tcs.some(function(tc){ return kids(tc,"tbl").length; });
+            if (nested){ tcs.forEach(walk); }
+            else {
+              var cells = tcs.map(cellText);
+              if (cells.length===1){ cells[0].split("\n").forEach(function(l){ if(l.trim()) out.push({t:l.trim(),bold:false,cell:true}); }); }
+              else if (cells.some(function(x){return x;})) out.push({row:cells});
+            }
+          });
+        }
+        else if (c.localName==="sdt"||c.localName==="sdtContent"||c.localName==="body"){ walk(c); }
+      }
+    })(body);
+    return out;
+  }
+
+  function toIsoDate(v){
+    v = latin(v).trim();
+    var m = v.match(/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
+    if (m) return m[1]+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[3]).slice(-2);
+    m = v.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+    if (m) return m[3]+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[1]).slice(-2);
+    return "";
+  }
+  function toTime(v){
+    v = latin(v).trim();
+    var m = v.match(/(\d{1,2})\s*[:.]\s*(\d{2})\s*([apمص])?/i);
+    if (!m) return "";
+    var h = +m[1]; var ap = (m[3]||"").toLowerCase();
+    if ((ap==="p"||ap==="م") && h<12) h+=12; if ((ap==="a"||ap==="ص") && h===12) h=0;
+    return ("0"+h).slice(-2)+":"+m[2];
+  }
+
+  function parse(items){
+    var res = {fields:{}, extras:[]}, cur=null, sawSection=false, ended=false, i;
+    function put(key, val){
+      if (!val) return;
+      if (key==="severity"){
+        var sv = ["حرجة","عالية","متوسطة","منخفضة"], n=norm(val);
+        for (var s=0;s<sv.length;s++) if (n.indexOf(norm(sv[s]))>-1){ res.fields.severity=sv[s]; return; }
+        if (/critical/.test(n)) res.fields.severity="حرجة"; else if (/high/.test(n)) res.fields.severity="عالية";
+        else if (/medium/.test(n)) res.fields.severity="متوسطة"; else if (/low/.test(n)) res.fields.severity="منخفضة";
+        return;
+      }
+      if (key==="incidentDate"||key==="reportDate"){ var d=toIsoDate(val); if (d) res.fields[key]=d; return; }
+      if (key==="incidentTime"){ var t=toTime(val); if (t) res.fields[key]=t; return; }
+      if (key==="incidentId"){ if (val!=="—" && val!=="-") res.fields[key]=val.replace(/[‎‏]/g,""); return; }
+      if (val==="—") return;
+      res.fields[key]=val;
+    }
+    function append(key, line){
+      if (cur && cur.extra){ cur.extra.content += (cur.extra.content?"\n":"")+line; return; }
+      if (!key) return;
+      res.fields[key] = (res.fields[key] ? res.fields[key]+"\n" : "") + line;
+    }
+    for (i=0;i<items.length;i++){
+      var it = items[i];
+      if (ended) break;
+      if (it.row){
+        var lab = it.row[0], rest = it.row.slice(1).filter(Boolean).join(" ").trim();
+        if (/^مرفق/.test(norm(lab)) ) continue;
+        var fk = matchIn(FIELDS, lab);
+        if (fk){
+          if (fk==="category") res.fields.category = rest; else put(fk, rest); continue;
+        }
+        var sk = matchIn(SECTIONS, lab);
+        if (sk){ cur={key:sk}; if (sk==="@attach"){ended=true;break;} if (sk.charAt(0)!=="@" && rest) append(sk, rest); sawSection=true; continue; }
+        if (cur && cur.key && cur.key.charAt(0)!=="@") append(cur.key, it.row.filter(Boolean).join(" — "));
+        continue;
+      }
+      var text = it.t;
+      if (norm(text)==="تقرير حادثه تقنيه معلومات" || /^incident report/i.test(text)){
+        var nx = items[i+1];
+        if (nx && !nx.row && !splitLabel(nx.t) && !matchIn(SECTIONS,nx.t) && nx.t!=="حادثة بدون عنوان" && !res.fields.title){ res.fields.title = nx.t; i++; }
+        continue;
+      }
+      var sl = splitLabel(text);
+      if (sl){
+        var f2 = matchIn(FIELDS, sl[0]);
+        if (f2){ if (f2==="category") res.fields.category=sl[1]; else put(f2, sl[1]); continue; }
+        var s2 = matchIn(SECTIONS, sl[0]);
+        if (s2){ cur={key:s2}; if (s2==="@attach"){ended=true;break;} sawSection=true; if (s2.charAt(0)!=="@") append(s2, sl[1]); continue; }
+      }
+      var sk2 = matchIn(SECTIONS, text);
+      if (sk2 && text.length<60){ cur={key:sk2}; if (sk2==="@attach"){ended=true;break;} sawSection=true; continue; }
+      var fk2 = matchIn(FIELDS, text);
+      if (fk2 && text.length<40 && items[i+1] && !items[i+1].row && !items[i+1].bold){ if (fk2!=="category") put(fk2, items[i+1].t); else res.fields.category=items[i+1].t; i++; continue; }
+      // عنوان جديد غير معروف => مقطع إضافي
+      var stripped = stripNum(text);
+      var numbered = stripped!==text.trim();
+      if (sawSection && cur && cur.key!=="@approval" && text.length<60 && !/[.،؛]$/.test(text) && (numbered||(it.bold && !it.cell))){
+        var ex={title:stripped.replace(/[:：]\s*$/,""),content:""}; res.extras.push(ex); cur={extra:ex}; continue;
+      }
+      if (cur) { if (cur.extra) append(null,text); else if (cur.key.charAt(0)!=="@") append(cur.key,text); }
+      else if (!res.fields.title && !it.cell) { /* نص تمهيدي غير معرّف */ }
+    }
+    return res;
+  }
+
+  function matchCategory(txt){
+    var sel = document.getElementById("category"), n = norm(txt);
+    for (var i=0;i<sel.options.length;i++){ var o=sel.options[i]; if (o.value && (norm(o.value)===n || norm(o.textContent)===n)) { sel.value=o.value; return true; } }
+    for (var j=0;j<sel.options.length;j++){ var o2=sel.options[j]; if (o2.value && n && (norm(o2.value).indexOf(n)>-1 || n.indexOf(norm(o2.value))>-1)) { sel.value=o2.value; return true; } }
+    return false;
+  }
+
+  var LABELS = {title:"عنوان الحادثة",incidentId:"رقم الحادثة",department:"الإدارة / القسم",incidentDate:"تاريخ الحادثة",incidentTime:"وقت الحادثة",location:"الموقع",category:"التصنيف",severity:"الخطورة",reporterName:"مقدّم البلاغ",reporterTitle:"المسمى الوظيفي",reporterContact:"وسيلة التواصل",reportDate:"تاريخ التقرير",description:"وصف الحادثة",actionsTaken:"الإجراءات الفورية",rootCause:"السبب الجذري",impact:"تقييم الأثر",recommendations:"التوصيات",preparedBy:"أُعد بواسطة",approvedBy:"المراجعة/الاعتماد"};
+
+  async function importDocx(file){
+    var status = document.getElementById("status");
+    status.className = "status info"; status.textContent = "جارٍ قراءة ملف Word…";
+    try {
+      if (typeof JSZip === "undefined") throw new Error("تعذّر تحميل مكتبة القراءة (JSZip) — تحقق من الاتصال بالإنترنت");
+      if (!/\.docx$/i.test(file.name)) throw new Error("الصيغة المدعومة هي ‎.docx فقط (احفظ الملف بصيغة Word Document)");
+      var zip = await JSZip.loadAsync(await file.arrayBuffer());
+      var f = zip.file("word/document.xml");
+      if (!f) throw new Error("الملف ليس مستند Word صالحًا");
+      var xml = new DOMParser().parseFromString(await f.async("string"), "application/xml");
+      var body = xml.getElementsByTagNameNS(W,"body")[0];
+      var res = parse(flatten(body));
+      var filled=[], F=res.fields;
+      Object.keys(F).forEach(function(k){
+        if (k==="incidentId" && document.getElementById("incidentId").value) return;
+        if (k==="severity"){ var r=document.querySelector('input[name="severity"][value="'+F[k]+'"]'); if (r){ r.checked=true; filled.push(LABELS[k]); } return; }
+        if (k==="category"){ if (matchCategory(F[k])) filled.push(LABELS[k]); return; }
+        var el=document.getElementById(k); if (el){ el.value=F[k]; filled.push(LABELS[k]||k); }
+      });
+      if (res.extras.length && typeof addExtra==="function"){
+        res.extras.forEach(function(e){ addExtra(e.title, e.content); });
+        filled.push(res.extras.length+" مقطع إضافي");
+      }
+      var missing = ["title","department","incidentDate","reporterName","description"].filter(function(k){ return !document.getElementById(k).value; }).map(function(k){return LABELS[k];});
+      status.className = filled.length ? "status ok" : "status err";
+      status.textContent = filled.length
+        ? "تمت تعبئة " + filled.length + " عنصرًا من «" + file.name + "»: " + filled.join("، ") + "." + (missing.length ? " حقول إلزامية ما زالت فارغة: " + missing.join("، ") + "." : "") + " راجع البيانات ثم اضغط «حفظ في النظام». (المرفقات لا تُستورد من Word.)"
+        : "لم أجد في الملف عناوين أو حقولًا مطابقة للنموذج. تأكد أن الملف يحتوي عناوين مثل: وصف الحادثة، السبب الجذري، التوصيات.";
+    } catch (e) {
+      status.className = "status err"; status.textContent = "تعذّرت القراءة: " + (e && e.message ? e.message : e);
+    }
+  }
+  var btn = document.getElementById("importDocxBtn"), inp = document.getElementById("importDocxInput");
+  if (btn && inp){
+    btn.addEventListener("click", function(){ inp.value=""; inp.click(); });
+    inp.addEventListener("change", function(){ if (inp.files && inp.files[0]) importDocx(inp.files[0]); });
+  }
+  window.__parseDocxItems = parse; window.__flattenDocx = flatten;
+})();
 </script>
 </body>
 </html>
