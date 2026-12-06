@@ -20,7 +20,7 @@
 /* ▼▼▼ CONFIG ▼▼▼ */
 const APP_NAME       = 'نموذج تقرير حادثة تقنية معلومات';
 const APP_NAME_EN    = 'IT Incident Report';
-const APP_VERSION    = '4.2';
+const APP_VERSION    = '4.3';
 const ALLOWED_DOMAIN = 'sr.edu.sa';
 const FAVICON_URL    = 'https://ictsru.github.io/IR/assets/itoc-logo.png';
 
@@ -342,15 +342,17 @@ function getAttachmentImages(rowNumber) {
   requireSruUser_();
   const r = getReport(Number(rowNumber));
   if (!r) return [];
-  return getAttachmentImages_(r.incidentId, 10, r.attachmentNames);
+  return getAttachmentImages_(r.incidentId, 10, r.attachmentNames, r.photos);
 }
 
-function getAttachmentImages_(incidentId, maxCount, names) {
+function getAttachmentImages_(incidentId, maxCount, names, photos) {
   const out = [];
+  const skip = {}; parsePhotos_(photos).forEach(p => { skip[p.id] = true; });
   try {
     const files = findAttachmentFiles_(incidentId, namesList_(names));
     for (let i = 0; i < files.length && out.length < (maxCount || 10); i++) {
       const f = files[i];
+      if (skip[f.getId()]) continue; // صور مقطع «الصور» لا تتكرر في المرفقات
       const mime = f.getMimeType() || '';
       if (mime.indexOf('image/') !== 0) continue;
       let blob;
@@ -393,7 +395,7 @@ function exportReportsPdf(rowNumber) {
   }
   if (!items.length) throw new Error('لا توجد تقارير للتصدير.');
   const perReport = rowNumber > 0 ? 10 : 3;
-  items.forEach(d => { d._images = getAttachmentImages_(d.incidentId, perReport, d.attachmentNames); d._photos = getPhotos_(d.photos, rowNumber > 0 ? PHOTO_MAX : 6); });
+  items.forEach(d => { d._images = getAttachmentImages_(d.incidentId, perReport, d.attachmentNames, d.photos); d._photos = getPhotos_(d.photos, rowNumber > 0 ? PHOTO_MAX : 6); });
   const html = buildPdfHtml_(items);
   const blob = Utilities.newBlob(html, 'text/html', 'report.html').getAs('application/pdf');
   const name = rowNumber > 0
@@ -515,6 +517,12 @@ function savePhotos_(incidentId, photos, stored) {
       } catch (e) { console.error('savePhotos_ failed: ' + e); }
     }
     if (id) out.push({ id: id, caption: String(p.caption || '').slice(0, 500) });
+  });
+  // الصور المحذوفة من التقرير تُنقل إلى سلة Drive حتى لا تظهر ضمن المرفقات
+  const keep = {}; out.forEach(p => { keep[p.id] = true; });
+  (stored || []).forEach(p => {
+    if (keep[p.id]) return;
+    try { DriveApp.getFileById(p.id).setTrashed(true); } catch (e) { console.error('trash photo failed: ' + e); }
   });
   return out;
 }
