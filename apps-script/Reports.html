@@ -94,7 +94,7 @@
 [].forEach.call(document.querySelectorAll("img[data-logo]"), function (img) { img.src = ITOC_LOGOS[img.getAttribute("data-logo")] || ""; });
 
 const FIELDS = [
-  ["incidentId","رقم الحادثة"],["department","الإدارة / القسم"],["incidentDate","تاريخ الحادثة"],["incidentTime","وقت الحادثة"],
+  ["incidentId","رقم الحادثة"],["department","الإدارة / القسم"],["incidentDate","تاريخ الحادثة"],["incidentTime","وقت الحادثة"],["restoreDate","تاريخ رجوع الخدمة"],["restoreTime","وقت رجوع الخدمة"],["totalDuration","إجمالي الوقت المستغرق"],
   ["location","الموقع / النظام المتأثر"],["category","التصنيف"],["severity","مستوى الخطورة"],["reporterName","مقدّم البلاغ"],
   ["reporterTitle","المسمى الوظيفي"],["reporterContact","وسيلة التواصل"],["reportDate","تاريخ التقرير"]
 ];

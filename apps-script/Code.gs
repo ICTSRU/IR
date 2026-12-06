@@ -20,7 +20,7 @@
 /* ▼▼▼ CONFIG ▼▼▼ */
 const APP_NAME       = 'نموذج تقرير حادثة تقنية معلومات';
 const APP_NAME_EN    = 'IT Incident Report';
-const APP_VERSION    = '4.5';
+const APP_VERSION    = '4.6';
 const ALLOWED_DOMAIN = 'sr.edu.sa';
 const FAVICON_URL    = 'https://ictsru.github.io/IR/assets/itoc-logo.png';
 
@@ -95,8 +95,12 @@ const REPORT_COLS = [
   'attachmentNames',     // أسماء المرفقات
   'formVersion',         // إصدار النموذج
   'extraSections',       // مقاطع إضافية (JSON: [{title, content}]) — عمود يُضاف تلقائيًا
-  'photos'               // صور التقرير مع تعليقاتها (JSON: [{id, caption}]) — عمود يُضاف تلقائيًا
+  'photos',              // صور التقرير مع تعليقاتها (JSON: [{id, caption}]) — عمود يُضاف تلقائيًا
+  'restoreDate',         // تاريخ رجوع الخدمة — عمود يُضاف تلقائيًا
+  'restoreTime',         // وقت رجوع الخدمة — عمود يُضاف تلقائيًا
+  'totalDuration'        // إجمالي الوقت المستغرق (يُحسب تلقائيًا) — عمود يُضاف تلقائيًا
 ];
+const TEXT_COLS = ['incidentTime', 'restoreDate', 'restoreTime']; // تُحفظ كنص كي لا يحوّلها Sheets إلى تاريخ/وقت
 
 /* ----------------------------- Web app ------------------------------ */
 
@@ -189,18 +193,18 @@ function saveReport(data, files, rowNumber) {
     attachmentCount: attachmentCount,
     attachmentNames: attachmentNames,
     formVersion: FORM_VERSION,
-    extraSections: JSON.stringify(cleanExtra_(data.extraSections))
+    extraSections: JSON.stringify(cleanExtra_(data.extraSections)),
+    incidentTime: normTime_(data.incidentTime),
+    restoreTime: normTime_(data.restoreTime),
+    restoreDate: String(data.restoreDate || '').trim(),
+    totalDuration: calcDuration_(data.incidentDate, data.incidentTime, data.restoreDate, data.restoreTime)
   });
   const row = REPORT_COLS.map(key => rowObj[key] !== undefined ? rowObj[key] : '');
 
   let targetRow;
-  if (rowNumber > 0) {
-    sh.getRange(rowNumber, 1, 1, REPORT_COLS.length).setValues([row]);
-    targetRow = rowNumber;
-  } else {
-    sh.appendRow(row);
-    targetRow = sh.getLastRow();
-  }
+  targetRow = rowNumber > 0 ? rowNumber : sh.getLastRow() + 1;
+  TEXT_COLS.forEach(k => sh.getRange(targetRow, REPORT_COLS.indexOf(k) + 1).setNumberFormat('@'));
+  sh.getRange(targetRow, 1, 1, REPORT_COLS.length).setValues([row]);
 
   const result = { ok: true, id: incidentId, row: targetRow };
   if (uploadedLinks) {
@@ -245,7 +249,9 @@ function listAllReports() {
   const sh = reportsSheet_();
   const last = sh.getLastRow();
   if (last < 2) return [];
-  const values = sh.getRange(2, 1, last - 1, REPORT_COLS.length).getValues();
+  const rngAll = sh.getRange(2, 1, last - 1, REPORT_COLS.length);
+  const values = rngAll.getValues();
+  const dispAll = rngAll.getDisplayValues();
   const out = [];
   for (let i = 0; i < values.length; i++) {
     const r = values[i];
@@ -253,6 +259,7 @@ function listAllReports() {
     const obj = { row: i + 2 };
     REPORT_COLS.forEach((key, idx) => {
       let v = r[idx];
+      if (key.indexOf('Time') !== -1 && TEXT_COLS.indexOf(key) !== -1) { obj[key] = normTime_(dispAll[i][idx]); return; }
       if (v instanceof Date) v = key === 'timestamp' ? Utilities.formatDate(v, LOG_TIMEZONE, 'yyyy-MM-dd HH:mm') : formatMaybeDate_(v);
       obj[key] = (v === null || v === undefined) ? '' : String(v);
     });
@@ -269,10 +276,13 @@ function getReport(rowNumber) {
   if (!rowNumber || rowNumber < 2) return null;
   const sh = reportsSheet_();
   if (rowNumber > sh.getLastRow()) return null;
-  const values = sh.getRange(rowNumber, 1, 1, REPORT_COLS.length).getValues()[0];
+  const rng = sh.getRange(rowNumber, 1, 1, REPORT_COLS.length);
+  const values = rng.getValues()[0];
+  const disp = rng.getDisplayValues()[0];
   const obj = { row: rowNumber };
   REPORT_COLS.forEach((key, idx) => {
     let v = values[idx];
+    if (TEXT_COLS.indexOf(key) !== -1 && key.indexOf('Time') !== -1) { obj[key] = normTime_(disp[idx]); return; }
     if (v instanceof Date) {
       v = key === 'timestamp' ? v.toISOString() : formatMaybeDate_(v);
     }
@@ -505,7 +515,7 @@ function buildPdfHtml_(items) {
         '<div style="font-size:11.5pt;font-weight:bold;color:#222222;">' + pdfEsc_(d.title || 'حادثة بدون عنوان') + '</div>' +
         '<div style="font-size:9.5pt;margin-top:6px;font-weight:bold;color:#000000;">رقم الحادثة: ' + (pdfEsc_(d.incidentId) || '—') + ' &nbsp;|&nbsp; تاريخ الإنشاء: ' + gen + '</div></div>' +
       '<div style="margin:8px 0;padding:6px 12px;border:1px solid #bfb2d6;font-weight:bold;text-align:right;color:' + (SEV[d.severity] || '#3a1464') + ';">مستوى الخطورة: ' + (pdfEsc_(d.severity) || '—') + '</div>' +
-      sec('بيانات الحادثة', '١') + tbl(row('الإدارة / القسم', d.department) + row('تاريخ الحادثة', d.incidentDate) + row('وقت الحادثة', d.incidentTime) + row('الموقع / النظام المتأثر', d.location) + row('التصنيف', d.category)) +
+      sec('بيانات الحادثة', '١') + tbl(row('الإدارة / القسم', d.department) + row('تاريخ الحادثة', d.incidentDate) + row('وقت الحادثة', d.incidentTime) + row('تاريخ رجوع الخدمة', d.restoreDate) + row('وقت رجوع الخدمة', d.restoreTime) + row('إجمالي الوقت المستغرق', d.totalDuration) + row('الموقع / النظام المتأثر', d.location) + row('التصنيف', d.category)) +
       sec('بيانات مقدّم البلاغ', '٢') + tbl(row('مقدّم البلاغ', d.reporterName) + row('المسمى الوظيفي', d.reporterTitle) + row('وسيلة التواصل', d.reporterContact) + row('تاريخ التقرير', d.reportDate)) +
       sec('وصف الحادثة', '٣') + box(d.description) +
       sec('الإجراءات الفورية المتخذة', '٤') + box(d.actionsTaken) +
@@ -520,6 +530,38 @@ function buildPdfHtml_(items) {
   }).join('');
 
   return '<html dir="rtl"><head><meta charset="utf-8"></head><body dir="rtl" style="font-family:Arial,Tahoma,sans-serif;font-size:10.5pt;color:#000000;direction:rtl;">' + pages + '</body></html>';
+}
+
+/** يحوّل أي صيغة وقت ("9:30 AM" / "09:30:00" / "٠٩:٣٠") إلى HH:mm؛ وإلا يعيد فارغًا. */
+function normTime_(s) {
+  s = String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  const m = s.match(/(\d{1,2})\s*:\s*(\d{2})(?::\d{2})?\s*([AaPp][Mm]|ص|م)?/);
+  if (!m) return '';
+  let h = parseInt(m[1], 10); const ap = (m[3] || '').toLowerCase();
+  if ((ap === 'pm' || ap === 'م') && h < 12) h += 12;
+  if ((ap === 'am' || ap === 'ص') && h === 12) h = 0;
+  if (h > 23) return '';
+  return ('0' + h).slice(-2) + ':' + m[2];
+}
+
+/** إجمالي الوقت بين بداية الحادثة ورجوع الخدمة، نصًا بالعربية (فارغ إن نقصت البيانات أو كان الفرق سالبًا). */
+function calcDuration_(d1, t1, d2, t2) {
+  const p = (d, t) => {
+    const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return null;
+    const tm = normTime_(t) || '00:00';
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +tm.slice(0, 2), +tm.slice(3, 5));
+  };
+  const a = p(d1, t1), b = p(d2, t2);
+  if (a === null || b === null || b < a) return '';
+  let mins = Math.round((b - a) / 60000);
+  const days = Math.floor(mins / 1440); mins -= days * 1440;
+  const hrs = Math.floor(mins / 60); mins -= hrs * 60;
+  const parts = [];
+  if (days) parts.push(days + ' يوم');
+  if (hrs) parts.push(hrs + ' ساعة');
+  if (mins) parts.push(mins + ' دقيقة');
+  return parts.length ? parts.join(' و ') : 'أقل من دقيقة';
 }
 
 function formatMaybeDate_(v) {
@@ -616,7 +658,7 @@ function parseExtra_(v) {
 function ensureColumns_(sh) {
   const need = REPORT_COLS.length;
   if (sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
-  const extraHeaders = { extraSections: 'مقاطع إضافية', photos: 'صور التقرير' };
+  const extraHeaders = { extraSections: 'مقاطع إضافية', photos: 'صور التقرير', restoreDate: 'تاريخ رجوع الخدمة', restoreTime: 'وقت رجوع الخدمة', totalDuration: 'إجمالي الوقت المستغرق' };
   Object.keys(extraHeaders).forEach(k => {
     const hc = sh.getRange(1, REPORT_COLS.indexOf(k) + 1);
     if (!String(hc.getValue() || '').trim()) hc.setValue(extraHeaders[k]);

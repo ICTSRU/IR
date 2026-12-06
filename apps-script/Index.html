@@ -181,6 +181,18 @@
           <input type="time" id="incidentTime">
         </div>
         <div class="field">
+          <label>تاريخ رجوع الخدمة</label>
+          <input type="date" id="restoreDate">
+        </div>
+        <div class="field">
+          <label>وقت رجوع الخدمة</label>
+          <input type="time" id="restoreTime">
+        </div>
+        <div class="field">
+          <label>إجمالي الوقت المستغرق <span class="note">(يُحسب تلقائيًا)</span></label>
+          <input type="text" id="totalDuration" readonly placeholder="يُحسب من تاريخ/وقت الحادثة حتى رجوع الخدمة">
+        </div>
+        <div class="field">
           <label>الموقع / النظام المتأثر</label>
           <input type="text" id="location" placeholder="مثال: مبنى 3 غرفة الخوادم / نظام أوراكل فيوجن">
         </div>
@@ -365,11 +377,32 @@ const SEV_COLORS = {
 };
 
 const FIELD_IDS = [
-  "title", "incidentId", "department", "incidentDate", "incidentTime", "location",
+  "title", "incidentId", "department", "incidentDate", "incidentTime", "restoreDate", "restoreTime", "totalDuration", "location",
   "reporterName", "reporterTitle", "reporterContact", "reportDate",
   "description", "actionsTaken", "rootCause", "impact", "recommendations",
   "preparedBy", "approvedBy"
 ];
+
+function calcDuration(){
+  const g = id => (document.getElementById(id).value || "").trim();
+  const p = (d, t) => { const m = d.match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return null; const tm = t || "00:00"; return Date.UTC(+m[1], +m[2] - 1, +m[3], +tm.slice(0, 2), +tm.slice(3, 5)); };
+  const a = p(g("incidentDate"), g("incidentTime")), b = p(g("restoreDate"), g("restoreTime"));
+  const out = document.getElementById("totalDuration");
+  if (a === null || b === null) { out.value = ""; out.style.borderColor = ""; return ""; }
+  if (b < a) { out.value = "تاريخ/وقت الرجوع أسبق من بداية الحادثة"; out.style.borderColor = "#b3261e"; return ""; }
+  out.style.borderColor = "";
+  let mins = Math.round((b - a) / 60000);
+  const days = Math.floor(mins / 1440); mins -= days * 1440;
+  const hrs = Math.floor(mins / 60); mins -= hrs * 60;
+  const parts = [];
+  if (days) parts.push(days + " يوم"); if (hrs) parts.push(hrs + " ساعة"); if (mins) parts.push(mins + " دقيقة");
+  out.value = parts.length ? parts.join(" و ") : "أقل من دقيقة";
+  return out.value;
+}
+["incidentDate", "incidentTime", "restoreDate", "restoreTime"].forEach(function (id) {
+  document.getElementById(id).addEventListener("input", calcDuration);
+  document.getElementById(id).addEventListener("change", calcDuration);
+});
 
 function val(id){ return document.getElementById(id).value.trim(); }
 function setVal(id, v){ const el = document.getElementById(id); if (el) el.value = v || ""; }
@@ -704,7 +737,7 @@ async function buildDocx(data){
         sectionHeading("بيانات الحادثة", "١"), spacer(60),
         new Table({ visuallyRightToLeft: true, width: { size: 9900, type: WidthType.DXA }, rows: [
           fieldRow("الإدارة / القسم", data.department), fieldRow("تاريخ الحادثة", data.incidentDate),
-          fieldRow("وقت الحادثة", data.incidentTime), fieldRow("الموقع / النظام المتأثر", data.location),
+          fieldRow("وقت الحادثة", data.incidentTime), fieldRow("تاريخ رجوع الخدمة", data.restoreDate), fieldRow("وقت رجوع الخدمة", data.restoreTime), fieldRow("إجمالي الوقت المستغرق", data.totalDuration), fieldRow("الموقع / النظام المتأثر", data.location),
           fieldRow("التصنيف", data.category)
         ] }),
         spacer(220),
@@ -750,6 +783,9 @@ function collectFormData(){
     department: val("department"),
     incidentDate: val("incidentDate"),
     incidentTime: val("incidentTime"),
+    restoreDate: val("restoreDate"),
+    restoreTime: val("restoreTime"),
+    totalDuration: val("totalDuration").indexOf("أسبق") > -1 ? "" : val("totalDuration"),
     location: val("location"),
     category: document.getElementById("category").value,
     severity: (document.querySelector('input[name="severity"]:checked') || {}).value || "",
@@ -773,6 +809,7 @@ function collectFormData(){
 function fillForm(data){
   if (!data) return;
   FIELD_IDS.forEach(id => setVal(id, data[id]));
+  calcDuration();
   const catEl = document.getElementById("category");
   if (data.category) catEl.value = data.category;
   const sevInput = document.querySelector('input[name="severity"][value="' + (data.severity || "متوسطة") + '"]');
@@ -1076,7 +1113,7 @@ function buildPrintHtml(d){
   '<div class="top"><img src="' + (ITOC_LOGOS.sru || "") + '" alt=""><img src="' + (ITOC_LOGOS.ictd || "") + '" alt=""></div>' +
   '<div class="title"><h1>تقرير حادثة تقنية معلومات</h1><p>' + escHtml(d.title || "حادثة بدون عنوان") + '</p><table><tr><th>رقم الحادثة:</th><td>' + escHtml(d.incidentId || "—") + '</td></tr><tr><th>تاريخ إنشاء التقرير:</th><td>' + gen + '</td></tr></table></div>' +
   '<div class="sev">مستوى الخطورة: ' + escHtml(d.severity || "—") + '</div>' +
-  sec("بيانات الحادثة", "١") + '<table>' + row("الإدارة / القسم", d.department) + row("تاريخ الحادثة", d.incidentDate) + row("وقت الحادثة", d.incidentTime) + row("الموقع / النظام المتأثر", d.location) + row("التصنيف", d.category) + '</table>' +
+  sec("بيانات الحادثة", "١") + '<table>' + row("الإدارة / القسم", d.department) + row("تاريخ الحادثة", d.incidentDate) + row("وقت الحادثة", d.incidentTime) + row("تاريخ رجوع الخدمة", d.restoreDate) + row("وقت رجوع الخدمة", d.restoreTime) + row("إجمالي الوقت المستغرق", d.totalDuration) + row("الموقع / النظام المتأثر", d.location) + row("التصنيف", d.category) + '</table>' +
   sec("بيانات مقدّم البلاغ", "٢") + '<table>' + row("مقدّم البلاغ", d.reporterName) + row("المسمى الوظيفي", d.reporterTitle) + row("وسيلة التواصل", d.reporterContact) + row("تاريخ التقرير", d.reportDate) + '</table>' +
   sec("وصف الحادثة", "٣") + box(d.description) + sec("الإجراءات الفورية المتخذة", "٤") + box(d.actionsTaken) + sec("السبب الجذري", "٥") + box(d.rootCause) +
   sec("تقييم الأثر", "٦") + box(d.impact) + sec("التوصيات / الإجراءات التصحيحية", "٧") + box(d.recommendations) +
@@ -1180,6 +1217,8 @@ document.getElementById("pdfBtn").addEventListener("click", async function () {
     ["department", ["الاداره القسم","الاداره","القسم","department"]],
     ["incidentDate", ["تاريخ الحادثه","تاريخ وقوع","incident date"]],
     ["incidentTime", ["وقت الحادثه","وقت وقوع","incident time"]],
+    ["restoreDate", ["تاريخ رجوع الخدمه","تاريخ عوده الخدمه","تاريخ استعاده الخدمه"]],
+    ["restoreTime", ["وقت رجوع الخدمه","وقت عوده الخدمه","وقت استعاده الخدمه"]],
     ["location", ["الموقع النظام المتاثر","الموقع","النظام المتاثر","location"]],
     ["category", ["التصنيف","نوع الحادثه","category"]],
     ["reporterName", ["مقدم البلاغ","اسم مقدم البلاغ","اسم المبلغ","المبلغ","reporter"]],
@@ -1297,8 +1336,8 @@ document.getElementById("pdfBtn").addEventListener("click", async function () {
         else if (/medium/.test(n)) res.fields.severity="متوسطة"; else if (/low/.test(n)) res.fields.severity="منخفضة";
         return;
       }
-      if (key==="incidentDate"||key==="reportDate"){ var d=toIsoDate(val); if (d) res.fields[key]=d; return; }
-      if (key==="incidentTime"){ var t=toTime(val); if (t) res.fields[key]=t; return; }
+      if (key==="incidentDate"||key==="reportDate"||key==="restoreDate"){ var d=toIsoDate(val); if (d) res.fields[key]=d; return; }
+      if (key==="incidentTime"||key==="restoreTime"){ var t=toTime(val); if (t) res.fields[key]=t; return; }
       if (key==="incidentId"){ if (val!=="—" && val!=="-") res.fields[key]=val.replace(/[‎‏]/g,""); return; }
       if (val==="—") return;
       res.fields[key]=val;
@@ -1359,7 +1398,7 @@ document.getElementById("pdfBtn").addEventListener("click", async function () {
     return false;
   }
 
-  var LABELS = {title:"عنوان الحادثة",incidentId:"رقم الحادثة",department:"الإدارة / القسم",incidentDate:"تاريخ الحادثة",incidentTime:"وقت الحادثة",location:"الموقع",category:"التصنيف",severity:"الخطورة",reporterName:"مقدّم البلاغ",reporterTitle:"المسمى الوظيفي",reporterContact:"وسيلة التواصل",reportDate:"تاريخ التقرير",description:"وصف الحادثة",actionsTaken:"الإجراءات الفورية",rootCause:"السبب الجذري",impact:"تقييم الأثر",recommendations:"التوصيات",preparedBy:"أُعد بواسطة",approvedBy:"روجع بواسطة"};
+  var LABELS = {title:"عنوان الحادثة",incidentId:"رقم الحادثة",department:"الإدارة / القسم",incidentDate:"تاريخ الحادثة",incidentTime:"وقت الحادثة",restoreDate:"تاريخ رجوع الخدمة",restoreTime:"وقت رجوع الخدمة",location:"الموقع",category:"التصنيف",severity:"الخطورة",reporterName:"مقدّم البلاغ",reporterTitle:"المسمى الوظيفي",reporterContact:"وسيلة التواصل",reportDate:"تاريخ التقرير",description:"وصف الحادثة",actionsTaken:"الإجراءات الفورية",rootCause:"السبب الجذري",impact:"تقييم الأثر",recommendations:"التوصيات",preparedBy:"أُعد بواسطة",approvedBy:"روجع بواسطة"};
 
   async function importDocx(file){
     var status = document.getElementById("status");
@@ -1384,6 +1423,7 @@ document.getElementById("pdfBtn").addEventListener("click", async function () {
         res.extras.forEach(function(e){ addExtra(e.title, e.content); });
         filled.push(res.extras.length+" مقطع إضافي");
       }
+      calcDuration();
       var missing = ["title","department","incidentDate","reporterName","description"].filter(function(k){ return !document.getElementById(k).value; }).map(function(k){return LABELS[k];});
       status.className = filled.length ? "status ok" : "status err";
       status.textContent = filled.length
